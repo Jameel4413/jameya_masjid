@@ -478,7 +478,7 @@ def _build_imam(ctx, fs, pad, width, tier=0):
     return tbl
 
 
-def _build_lease_card(ctx, fs, width):
+def _build_lease_card(ctx, fs, width, pad=0.6):
     """Side ka lease card (original design) - font bottom_fs ke saath chhota/bara hota hai."""
     is_urdu, shape, fb = ctx['is_urdu'], ctx['shape'], ctx['fonts']['bold']
     fs = max(fs, 4.6)
@@ -527,7 +527,7 @@ def _build_lease_card(ctx, fs, width):
         ('FONTSIZE', (0, 0), (-1, -1), 1), ('LEADING', (0, 0), (-1, -1), 1),
         ('SPAN', (0, 0), (-1, 0)), ('BACKGROUND', (0, 0), (-1, 0), _c(EMERALD_DARK)),
         ('LINEBELOW', (0, 0), (-1, 0), 1.0, _c(GOLD)), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        ('TOPPADDING', (0, 0), (-1, -1), 0.6), ('BOTTOMPADDING', (0, 0), (-1, -1), 0.6),
+        ('TOPPADDING', (0, 0), (-1, -1), pad), ('BOTTOMPADDING', (0, 0), (-1, -1), pad),
         ('LEFTPADDING', (0, 0), (-1, -1), 1.5), ('RIGHTPADDING', (0, 0), (-1, -1), 1.5),
     ]
     for r_i in range(1, len(rows)):
@@ -543,7 +543,7 @@ def _build_lease_card(ctx, fs, width):
     return _Card(tbl, width)
 
 
-def _build_lease_compact(ctx, fs, width, tier):
+def _build_lease_compact(ctx, fs, width, tier, pad=0.5):
     """Lease card ka compact roop: ek row mein 2 cheezen (label + value), lambai bohat kam.
     tier 1: 4 rows ka grid + 'aqsaat' sub-header;  tier 2: 3 rows + sub-header nahi."""
     is_urdu, shape, fb = ctx['is_urdu'], ctx['shape'], ctx['fonts']['bold']
@@ -564,7 +564,7 @@ def _build_lease_compact(ctx, fs, width, tier):
         ('FONTSIZE', (0, 0), (-1, -1), 1), ('LEADING', (0, 0), (-1, -1), 1),
         ('SPAN', (0, 0), (-1, 0)), ('BACKGROUND', (0, 0), (-1, 0), _c(EMERALD_DARK)),
         ('LINEBELOW', (0, 0), (-1, 0), 1.0, _c(GOLD)), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        ('TOPPADDING', (0, 0), (-1, -1), 0.5), ('BOTTOMPADDING', (0, 0), (-1, -1), 0.5),
+        ('TOPPADDING', (0, 0), (-1, -1), pad), ('BOTTOMPADDING', (0, 0), (-1, -1), pad),
         ('LEFTPADDING', (0, 0), (-1, -1), 1.5), ('RIGHTPADDING', (0, 0), (-1, -1), 1.5),
     ]
 
@@ -623,14 +623,51 @@ def _build_lease_compact(ctx, fs, width, tier):
 LEASE_CARD_W = {0: 160, 1: 205, 2: 205}
 
 
-def _build_bottom(ctx, fs, pad, tier=0):
+MAX_STRETCH_PER_ROW = 4.0   # pt - fit hone ke baad bachi jagah bharne ke liye har row mein itna hi izafa
+
+
+def _nrows(fl):
+    t = getattr(fl, 'content', fl)
+    return max(1, len(getattr(t, '_cellvalues', [1])))
+
+
+def _h(fl, w):
+    return fl.wrap(w, 10 ** 7)[1]
+
+
+def _build_bottom(ctx, fs, pad, tier=0, extra=0.0):
     """Imam salary (left) + lease card (right) ek hi line mein; lease na ho to imam poori chorai.
-    tier 0 roomy, 1 compact, 2 sab se tight (entries bohat ziada hon to)."""
+    tier 0 roomy, 1 compact, 2 sab se tight (entries bohat ziada hon to).
+
+    extra: fit hone ke baad page par bachi hui jagah (pt). Imam aur lease dono blocks ko ek hi height
+    (lambe wale + extra) tak phailaya jata hai - row padding barha kar - taake neeche khali jagah na bache
+    aur dono sections barabar hon."""
+    def cap(x, n):                                       # har row mein zyada se zyada MAX_STRETCH_PER_ROW
+        return max(0.0, min(x, MAX_STRETCH_PER_ROW * n))
+
     if ctx['leases']:
         gap, card_w = 10, LEASE_CARD_W.get(tier, 205)
-        imam = _build_imam(ctx, fs, pad, CONTENT_W - gap - card_w, tier)
-        card = _build_lease_card(ctx, fs, card_w) if tier == 0 else _build_lease_compact(ctx, fs, card_w, tier)
-        row = Table([[imam, "", card]], colWidths=[CONTENT_W - gap - card_w, gap, card_w])
+        imam_w = CONTENT_W - gap - card_w
+        mk_imam = lambda pd: _build_imam(ctx, fs, pd, imam_w, tier)
+        base_c = 0.6 if tier == 0 else 0.5
+        mk_card = (lambda pd: _build_lease_card(ctx, fs, card_w, pd)) if tier == 0 else \
+                  (lambda pd: _build_lease_compact(ctx, fs, card_w, tier, pd))
+        imam, card = mk_imam(pad), mk_card(base_c)
+        # Dono blocks hamesha ek hi height ke: lambe wale + (bachi hui jagah). Chhota wala row padding barha kar phailta hai.
+        h_i, h_c = _h(imam, imam_w), _h(card, card_w)
+        target = max(h_i, h_c) + max(0.0, extra)
+        n_i, n_c = _nrows(imam), _nrows(card)
+        x_i, x_c = cap(target - h_i, n_i), cap(target - h_c, n_c)
+        if x_i > 0.3:
+            imam = mk_imam(pad + x_i / n_i / 2.0)
+        if x_c > 0.3:
+            card = mk_card(base_c + x_c / n_c / 2.0)
+        h_i, h_c = _h(imam, imam_w), _h(card, card_w)      # cap ki wajah se jo ab bhi chhota ho use poora bharo
+        if h_i < h_c - 0.5:
+            imam = mk_imam(pad + x_i / n_i / 2.0 + (h_c - h_i) / n_i / 2.0)
+        elif h_c < h_i - 0.5:
+            card = mk_card(base_c + x_c / n_c / 2.0 + (h_i - h_c) / n_c / 2.0)
+        row = Table([[imam, "", card]], colWidths=[imam_w, gap, card_w])
         row.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP'),
                                  ('LEFTPADDING', (0, 0), (-1, -1), 0), ('RIGHTPADDING', (0, 0), (-1, -1), 0),
                                  ('TOPPADDING', (0, 0), (-1, -1), 0), ('BOTTOMPADDING', (0, 0), (-1, -1), 0)]))
@@ -643,7 +680,11 @@ def _build_bottom(ctx, fs, pad, tier=0):
     strip.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), _c("#f8fafc")),
                                ('BOX', (0, 0), (-1, -1), 0.8, _c("#047857")),
                                ('TOPPADDING', (0, 0), (-1, -1), pad), ('BOTTOMPADDING', (0, 0), (-1, -1), pad)]))
-    return [_build_imam(ctx, fs, pad, CONTENT_W, tier), Spacer(1, 3), strip]
+    imam = _build_imam(ctx, fs, pad, CONTENT_W, tier)
+    if extra > 0:
+        n = _nrows(imam)
+        imam = _build_imam(ctx, fs, pad + cap(extra, n) / n / 2.0, CONTENT_W, tier)
+    return [imam, Spacer(1, 3), strip]
 
 
 def _height(flowables):
@@ -729,6 +770,10 @@ def render_monthly_pdf(ctx, background_cb):
         else:
             lo = mid + 1
 
+    if found is not None:                             # wrap ki wajah se height non-monotonic ho sakti hai: thora upar tak dobara dekho
+        for j in range(found - 1, max(found - 13, -1), -1):
+            if fits_tightest(j):
+                found = j
     fits = found is not None
 
     # --- Saalana (annual) report: multiple pages ki ijazat. Agar single page par font parhne layak
@@ -751,8 +796,11 @@ def render_monthly_pdf(ctx, background_cb):
             if hit is not None:
                 bfs, tier = size, hit
                 break
-    header, led, _ = top_part(idx)
-    story = list(header) + list(led) + bottom(idx, bfs, tier)
+    header, led, top_h = top_part(idx)
+    extra = 0.0
+    if fits:                                          # bachi hui jagah imam/lease blocks bhar dein (neeche khali na rahe)
+        extra = max(0.0, limit - top_h - _height(bottom(idx, bfs, tier)) - 1.0)
+    story = list(header) + list(led) + _build_bottom(ctx, bfs, bottom_pad(idx, tier), tier, extra)
     chosen = levels[idx]
     if not fits:
         # aakhri emergency: itna data ke minimum par bhi single page mein nahi aaya
@@ -768,4 +816,4 @@ def render_monthly_pdf(ctx, background_cb):
     doc.addPageTemplates([PageTemplate(id='a4', frames=[frame], onPage=background_cb, pagesize=A4)])
     doc.build(story)
     return buf.getvalue(), {'font_size': chosen[0], 'padding': chosen[1], 'compact_header': chosen[2],
-                            'bottom_font': bfs, 'bottom_tier': tier, 'fully_fit': fits, 'pages': doc.page}
+                            'bottom_font': bfs, 'bottom_tier': tier, 'bottom_extra': round(extra, 1), 'fully_fit': fits, 'pages': doc.page}
