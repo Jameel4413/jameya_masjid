@@ -32,7 +32,7 @@ class Migration(migrations.Migration):
                 ('date', models.DateField(default=django.utils.timezone.now)),
                 ('description', models.CharField(help_text='What was the money spent on? (Clear detail)', max_length=255)),
                 ('amount', models.DecimalField(decimal_places=2, max_digits=10)),
-                ('category', models.CharField(choices=[('UTILITIES', 'Electricity / Water Bills'), ('REPAIR', 'Repairing & Maintenance'), ('CLEANING', 'Cleaning & Supplies'), ('EVENT', 'Event / Program Expense'), ('OTHER', 'Other Expense')], default='OTHER', max_length=20)),
+                ('category', models.CharField(choices=[('UTILITIES', 'Electricity Bill'), ('REPAIR', 'Repairing & Maintenance'), ('CLEANING', 'Cleaning'), ('EVENT', 'Event / Program Expense'), ('OTHER', 'Other Expense')], default='OTHER', max_length=20)),
             ],
         ),
         migrations.CreateModel(
