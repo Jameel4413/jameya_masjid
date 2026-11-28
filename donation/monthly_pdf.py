@@ -36,8 +36,9 @@ CONTENT_W = 535                      # A4 width (595.3) minus ~30pt margin each 
 MARGIN_TOP = 30
 MARGIN_BOTTOM = 42                   # footer line / page number background ke liye jagah
 FRAME_H = PAGE_H - MARGIN_TOP - MARGIN_BOTTOM
-BOTTOM_MIN = 4.8                     # imam/lease sections ka sab se chhota font
+BOTTOM_MIN = 4.4                     # imam/lease sections ka sab se chhota font
 BOTTOM_MAX = 7.5                     # aur sab se bara
+BOTTOM_TIERS = 3                     # imam/lease ke roop: 0 roomy, 1 compact, 2 sab se tight
 FIT_SAFETY = 3                       # pt - rounding ki wajah se page ke kinare par na chipke
 
 # (font size, row padding) - bara se chhota. Urdu mein asal glyph size ~1.55x hota hai
@@ -53,8 +54,22 @@ def _levels(max_fs, min_fs, compact_below, max_pad=3.2, min_pad=0.8):
 
 
 # Urdu mein asal glyph size ~1.55x hota hai (urdu_pdf.SIZE_FACTOR): 5.6 ~ 8.7pt Nastaleeq.
-LEVELS_URDU = _levels(8.5, 5.6, 6.3)
-LEVELS_EN = _levels(9.0, 6.4, 6.8)
+def _extend_levels(levels, min_fs, step=0.1, pad_from=None, pad_to=0.3):
+    """Aakhri (sab se chhote) level ke neeche bhi chhote levels - sirf tab kaam aate hain jab bohat zyada
+    entries hon. Font aur row-padding dono thore thore kam hote hain; pehle ke levels bilkul wese hi rehte hain."""
+    last_fs, last_pad, compact = levels[-1]
+    pad_from = last_pad if pad_from is None else pad_from
+    n = max(1, round((last_fs - min_fs) / step))
+    out = list(levels)
+    for k in range(1, n + 1):
+        t = k / n
+        out.append((round(last_fs - k * step, 2), round(pad_from + (pad_to - pad_from) * t, 2), True))
+    return out
+
+
+# Urdu mein asal glyph size ~1.55x hota hai (urdu_pdf.SIZE_FACTOR): 5.6 ~ 8.7pt Nastaleeq.
+LEVELS_URDU = _extend_levels(_levels(8.5, 5.6, 6.3), 4.0)
+LEVELS_EN = _extend_levels(_levels(9.0, 6.4, 6.8), 4.8)
 
 # ---- colours -------------------------------------------------------------
 EMERALD = "#044e3a"
@@ -281,7 +296,7 @@ def _build_ledger(ctx, fs, pad):
     date_w = max(54, hdr_w)
     bal_w = amt_w + 6
     rest = CONTENT_W - date_w - amt_w * 2 - bal_w
-    src_w = round(rest * 0.36)
+    src_w = round(rest * 0.30)
     det_w = rest - src_w
     widths = [date_w, src_w, det_w, amt_w, amt_w, bal_w]
 
@@ -367,7 +382,7 @@ def _build_ledger(ctx, fs, pad):
 # ==========================================================================
 #  Imam salary + land lease (bottom block)
 # ==========================================================================
-def _build_imam(ctx, fs, pad, width):
+def _build_imam(ctx, fs, pad, width, tier=0):
     is_urdu, shape, f = ctx['is_urdu'], ctx['shape'], ctx['fonts']
     fb = f['bold']
     lead = round(fs * 1.25, 2)
@@ -383,30 +398,50 @@ def _build_imam(ctx, fs, pad, width):
     w3 = round(width * 0.33)
     widths = [w1, width - w1 - w3, w3]
 
-    rows = [[Paragraph("<b>%s</b>" % esc(shape(L("امام کی تنخواہ کا ریکارڈ", "IMAM SALARY RECORD"), is_urdu)), title), "", ""]]
+    recs = ctx['imams']
+    title_txt = L("امام کی تنخواہ کا ریکارڈ", "IMAM SALARY RECORD")
+    merge_title = tier >= 2 and len(recs) == 1          # sab se tight: title aur imam ka naam ek hi row mein
     style = [
         ('FONTSIZE', (0, 0), (-1, -1), 1), ('LEADING', (0, 0), (-1, -1), 1),   # khali cells row ko lamba na karein
-        ('SPAN', (0, 0), (-1, 0)), ('BACKGROUND', (0, 0), (-1, 0), _c(EMERALD)),
         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        ('GRID', (0, 1), (-1, -1), 0.4, _c(EMERALD)), ('BOX', (0, 0), (-1, -1), 1.2, _c(EMERALD)),
+        ('BOX', (0, 0), (-1, -1), 1.2, _c(EMERALD)),
         ('TOPPADDING', (0, 0), (-1, -1), pad), ('BOTTOMPADDING', (0, 0), (-1, -1), pad),
         ('LEFTPADDING', (0, 0), (-1, -1), 3), ('RIGHTPADDING', (0, 0), (-1, -1), 3),
     ]
-    recs = ctx['imams']
+    if merge_title:
+        rows = []
+        style.append(('GRID', (0, 0), (-1, -1), 0.4, _c(EMERALD)))
+    else:
+        rows = [[Paragraph("<b>%s</b>" % esc(shape(title_txt, is_urdu)), title), "", ""]]
+        style += [('SPAN', (0, 0), (-1, 0)), ('BACKGROUND', (0, 0), (-1, 0), _c(EMERALD)),
+                  ('GRID', (0, 1), (-1, -1), 0.4, _c(EMERALD))]
     if not recs:
         rows.append([S(L("اس عرصے کے لیے کوئی تنخواہ کا ریکارڈ نہیں۔", "No Imam salary records."), cell), "", ""])
         style += [('SPAN', (0, 1), (-1, 1)), ('BACKGROUND', (0, 1), (-1, 1), _c("#ffffff"))]
     for r in recs:
         i = len(rows)
         st_col = "#a7f3d0" if r['is_paid'] else "#fecaca"
-        rows.append([Paragraph("<b>%s</b>" % esc(shape(r['name'], is_urdu)), name_st), "",
+        name_txt = ("%s  -  %s" % (title_txt, r['name'])) if merge_title else r['name']
+        rows.append([Paragraph("<b>%s</b>" % esc(shape(name_txt, is_urdu)), name_st), "",
                      Paragraph("<b>%s</b>" % esc(shape(L("مکمل ادا", "PAID") if r['is_paid'] else L("بقایا", "PENDING"), is_urdu)),
                                _ps('im_s', fb, fs, st_col, 2, lead))])
         style += [('SPAN', (0, i), (1, i)), ('BACKGROUND', (0, i), (-1, i), _c(EMERALD_MID))]
-        rows.append([S(L("تاریخ", "Date"), hdr), S(L("اقساط / تفصیل", "Installment / Details"), hdr),
-                     Paragraph(esc(shape(L("ادائیگی", "Paid (PKR)"), is_urdu)), _ps('im_hr', fb, fs + 0.3, "#ffffff", 2))])
-        style.append(('BACKGROUND', (0, i + 1), (-1, i + 1), _c("#1f2937")))
-        if r['installments']:
+        if tier == 0:
+            rows.append([S(L("تاریخ", "Date"), hdr), S(L("اقساط / تفصیل", "Installment / Details"), hdr),
+                         Paragraph(esc(shape(L("ادائیگی", "Paid (PKR)"), is_urdu)), _ps('im_hr', fb, fs + 0.3, "#ffffff", 2))])
+            style.append(('BACKGROUND', (0, i + 1), (-1, i + 1), _c("#1f2937")))
+        if r['installments'] and tier >= 2:
+            # tight: saari qistein ek (wrap hone wali) row mein
+            parts = []
+            for ins in r['installments']:
+                note = ins['note'] or ''
+                parts.append("%s <font color='#1b5e20'><b>RS %s</b></font>%s" % (
+                    ins['date'].strftime('%d-%b-%Y'), money(ins['amount']),
+                    (" - " + esc(shape(note, is_urdu))) if note else ""))
+            j = len(rows)
+            rows.append([Paragraph("   |   ".join(parts), cell), "", ""])
+            style += [('SPAN', (0, j), (-1, j)), ('BACKGROUND', (0, j), (-1, j), _c("#ffffff"))]
+        elif r['installments']:
             for k, ins in enumerate(r['installments']):
                 j = len(rows)
                 rows.append([Paragraph(ins['date'].strftime('%d-%b-%Y'), cell),
@@ -503,12 +538,93 @@ def _build_lease_card(ctx, fs, width):
     return _Card(tbl, width)
 
 
-def _build_bottom(ctx, fs, pad):
-    """Imam salary (left) + lease card (right) ek hi line mein; lease na ho to imam poori chorai."""
+def _build_lease_compact(ctx, fs, width, tier):
+    """Lease card ka compact roop: ek row mein 2 cheezen (label + value), lambai bohat kam.
+    tier 1: 4 rows ka grid + 'aqsaat' sub-header;  tier 2: 3 rows + sub-header nahi."""
+    is_urdu, shape, fb = ctx['is_urdu'], ctx['shape'], ctx['fonts']['bold']
+    fs = max(fs, 4.6)
+    lead = round(fs * 1.2, 2)
+    L = lambda ur, en: ur if is_urdu else en
+    iw = width - 6
+    cell = _ps('lc_c', fb, fs, INK, 0, lead)
+    hdr = _ps('lc_h', fb, fs + 0.6, "#ffffff", 1, round((fs + 0.6) * 1.2, 2))
+    sub = _ps('lc_s', fb, fs, "#fde047", 1, lead)
+    first = ctx['leases'][0]
+    head = ("<b>%s</b><br/><font size='%.1f' color='#fef08a'><b>%s RS %s | %s RS %s</b></font>" % (
+        esc(shape(L("زمین کا ٹھیکہ", "Zameen Ka Theka"), is_urdu)), fs,
+        esc(shape(L("طے:", "Agreed:"), is_urdu)), money(first['total']),
+        esc(shape(L("بقایا:", "Rem:"), is_urdu)), money(first['remaining'])))
+    rows = [[Paragraph(head, hdr), ""]]
+    style = [
+        ('FONTSIZE', (0, 0), (-1, -1), 1), ('LEADING', (0, 0), (-1, -1), 1),
+        ('SPAN', (0, 0), (-1, 0)), ('BACKGROUND', (0, 0), (-1, 0), _c(EMERALD_DARK)),
+        ('LINEBELOW', (0, 0), (-1, 0), 1.0, _c(GOLD)), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 0), (-1, -1), 0.5), ('BOTTOMPADDING', (0, 0), (-1, -1), 0.5),
+        ('LEFTPADDING', (0, 0), (-1, -1), 1.5), ('RIGHTPADDING', (0, 0), (-1, -1), 1.5),
+    ]
+
+    def kv(label, value_markup):
+        return Paragraph("<font color='#065f46'><b>%s</b></font> %s" % (esc(shape(label, is_urdu)), value_markup), cell)
+
+    for l in ctx['leases']:
+        status = L("مکمل ادا", "PAID") if l['is_paid'] else L("فعال ٹھیکہ", "ACTIVE")
+        rem_col = "#15803d" if l['remaining'] <= 0 else "#dc2626"
+        tenant = kv(L("ٹھیکیدار:", "Tenant:"), "<b>%s</b>" % esc(shape(l['tenant'], is_urdu)))
+        phone = kv(L("رابطہ:", "Phone:"), "<font color='#1e40af'><b>%s</b></font>" % esc(l['phone'] or "-"))
+        area = kv(L("رقبہ:", "Area:"), "<font color='#047857'><b>%s</b></font>" % esc(shape(l['area'], is_urdu)))
+        period = kv(L("مدت:", "Period:"), "<font color='#334155'>%s</font>" % esc(l['duration']))
+        total = kv(L("کل رقم:", "Agreed:"), "<b>RS %s</b>" % money(l['total']))
+        recv = kv(L("وصول شدہ:", "Received:"), "<font color='#15803d'><b>RS %s</b></font>" % money(l['received']))
+        rem = kv(L("بقایا رقم:", "Remaining:"), "<font color='%s'><b>RS %s</b></font> (%s)" % (
+            rem_col, money(l['remaining']), esc(shape(status, is_urdu))))
+        grid = [[tenant, phone], [area, period]]
+        if tier == 1:
+            grid += [[total, recv], [rem, ""]]
+        else:
+            grid += [[Paragraph("%s   %s   %s" % (
+                "<font color='#065f46'><b>%s</b></font> <b>RS %s</b>" % (esc(shape(L("کل:", "Agreed:"), is_urdu)), money(l['total'])),
+                "<font color='#065f46'><b>%s</b></font> <font color='#15803d'><b>RS %s</b></font>" % (esc(shape(L("وصول:", "Recd:"), is_urdu)), money(l['received'])),
+                "<font color='#065f46'><b>%s</b></font> <font color='%s'><b>RS %s</b></font> (%s)" % (
+                    esc(shape(L("بقایا:", "Rem:"), is_urdu)), rem_col, money(l['remaining']), esc(shape(status, is_urdu)))), cell), ""]]
+        for row in grid:
+            r_i = len(rows)
+            rows.append(row)
+            if row[1] == "":
+                style.append(('SPAN', (0, r_i), (1, r_i)))
+            style.append(('BACKGROUND', (0, r_i), (-1, r_i), _c("#f8fafc") if r_i % 2 else _c("#ffffff")))
+        if tier == 1:
+            s_i = len(rows)
+            rows.append([Paragraph(esc(shape(L("اقساط کا ریکارڈ", "INSTALLMENTS RECORD"), is_urdu)), sub), ""])
+            style += [('SPAN', (0, s_i), (1, s_i)), ('BACKGROUND', (0, s_i), (-1, s_i), _c(EMERALD))]
+        start = len(rows)
+        if l['payments']:
+            for p in l['payments']:
+                note = esc(shape(p['note'], is_urdu)) if p['note'] else L("ٹھیکہ وصولی", "Lease Payment")
+                r_i = len(rows)
+                rows.append([Paragraph("<font color='#047857'><b>%s</b></font>  <font color='#15803d'><b>+RS %s</b></font> - %s" % (
+                    p['date'].strftime('%d-%b-%Y'), money(p['amount']), note), cell), ""])
+                style.append(('SPAN', (0, r_i), (1, r_i)))
+        else:
+            rows.append([Paragraph(esc(shape(L("کوئی قسط موصول نہیں ہوئی", "No payments received"), is_urdu)), cell), ""])
+            style.append(('SPAN', (0, len(rows) - 1), (1, len(rows) - 1)))
+        style += [('BACKGROUND', (0, start), (-1, len(rows) - 1), _c("#f0fdf4")),
+                  ('GRID', (0, start), (-1, len(rows) - 1), 0.3, _c("#a7f3d0"))]
+    tbl = Table(rows, colWidths=[iw / 2.0, iw / 2.0])
+    tbl.setStyle(TableStyle(style))
+    return _Card(tbl, width)
+
+
+# lease card ki chorai: tier 0 = purana tang card (160), compact tiers = zara chora lekin chhota card.
+LEASE_CARD_W = {0: 160, 1: 205, 2: 205}
+
+
+def _build_bottom(ctx, fs, pad, tier=0):
+    """Imam salary (left) + lease card (right) ek hi line mein; lease na ho to imam poori chorai.
+    tier 0 roomy, 1 compact, 2 sab se tight (entries bohat ziada hon to)."""
     if ctx['leases']:
-        gap, card_w = 10, 160
-        imam = _build_imam(ctx, fs, pad, CONTENT_W - gap - card_w)
-        card = _build_lease_card(ctx, fs, card_w)
+        gap, card_w = 10, LEASE_CARD_W.get(tier, 205)
+        imam = _build_imam(ctx, fs, pad, CONTENT_W - gap - card_w, tier)
+        card = _build_lease_card(ctx, fs, card_w) if tier == 0 else _build_lease_compact(ctx, fs, card_w, tier)
         row = Table([[imam, "", card]], colWidths=[CONTENT_W - gap - card_w, gap, card_w])
         row.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP'),
                                  ('LEFTPADDING', (0, 0), (-1, -1), 0), ('RIGHTPADDING', (0, 0), (-1, -1), 0),
@@ -522,7 +638,7 @@ def _build_bottom(ctx, fs, pad):
     strip.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), _c("#f8fafc")),
                                ('BOX', (0, 0), (-1, -1), 0.8, _c("#047857")),
                                ('TOPPADDING', (0, 0), (-1, -1), pad), ('BOTTOMPADDING', (0, 0), (-1, -1), pad)]))
-    return [_build_imam(ctx, fs, pad, CONTENT_W), Spacer(1, 3), strip]
+    return [_build_imam(ctx, fs, pad, CONTENT_W, tier), Spacer(1, 3), strip]
 
 
 def _height(flowables):
@@ -537,57 +653,66 @@ def _height(flowables):
 #  Public entry
 # ==========================================================================
 def render_monthly_pdf(ctx, background_cb):
-    """Returns (pdf_bytes, info). info = {'font_size', 'single_page', 'pages'} (debug / tests)."""
+    """Returns (pdf_bytes, info). info = {'font_size', 'single_page', 'pages'} (debug / tests).
+
+    Fit ka tareeqa (page kabhi shrink nahi hota, sides khali nahi hote):
+      1. Ledger ka sab se bara font dhoondte hain jis par imam + lease ka sab se tight roop (tier 2, BOTTOM_MIN font)
+         bhi page mein aa jaye.
+      2. Us ledger font par neeche ke sections ka sab se acha roop chunte hain: pehle bara font, phir
+         roomy tier (0) se tight tier (2) ki taraf. Yani entries barhne par pehle imam/lease CHHOTE hote hain
+         (font + compact format), aur ledger tabhi chhota hota hai jab neeche ke sections aur chhote na ho sakein.
+      3. KeepInFrame(shrink) sirf aakhri emergency net hai (itni entries ke minimum par bhi na aaye).
+    """
     import io
     levels = LEVELS_URDU if ctx['is_urdu'] else LEVELS_EN
+    limit = FRAME_H - FIT_SAFETY
+    LAST_TIER = BOTTOM_TIERS - 1
+    cache = {}
 
-    # --- Stage 1: ledger ka sab se bara font jo is tarah aaye ke neeche ke sections minimum
-    #     size (BOTTOM_MIN) par hon.   Stage 2: us font par neeche ke sections jitne bare ho sakein.
-    def ledger_part(i):
-        fs, pad, compact = levels[i]
-        return _build_header(ctx, compact), [_build_ledger(ctx, fs, pad), Spacer(1, 4)]
+    def top_part(i):
+        if i not in cache:
+            fs, pad, compact = levels[i]
+            hdr = _build_header(ctx, compact)
+            led = [_build_ledger(ctx, fs, pad), Spacer(1, 4)]
+            cache[i] = (hdr, led, _height(hdr) + _height(led))
+        return cache[i]
 
-    def bottom_part(i, bfs):
-        pad = max(0.5, min(levels[i][1], 1.6))
-        return _build_bottom(ctx, bfs, pad)
+    def bottom_pad(i, tier):
+        return max(0.4, min(levels[i][1], 1.6)) if tier == 0 else 0.5
 
-    def fits_at(i, bfs):
-        h, led = ledger_part(i)
-        return _height(h) + _height(led) + _height(bottom_part(i, bfs)) <= FRAME_H - FIT_SAFETY
+    def bottom(i, bfs, tier):
+        return _build_bottom(ctx, bfs, bottom_pad(i, tier), tier)
 
-    def search(floor_of):
-        lo, hi, found = 0, len(levels) - 1, None
-        while lo <= hi:                               # binary search (bara -> chhota font)
-            mid = (lo + hi) // 2
-            if fits_at(mid, floor_of(levels[mid][0])):
-                found, hi = mid, mid - 1
-            else:
-                lo = mid + 1
-        return found
+    def fits_tightest(i):
+        return top_part(i)[2] + _height(bottom(i, BOTTOM_MIN, LAST_TIER)) <= limit
 
-    # Pehle: neeche ke sections ledger ke ~80% font par (balanced look). Agar phir bhi na aaye
-    # to neeche ke sections minimum tak chhote hote jate hain, phir ledger chhota hota hai.
-    ratio_floor = lambda f: max(BOTTOM_MIN, min(BOTTOM_MAX, round(f * 0.8, 2)))
-    found = search(ratio_floor)
-    floor_of = ratio_floor
-    if found is None:
-        found = search(lambda f: BOTTOM_MIN)
-        floor_of = lambda f: BOTTOM_MIN
+    lo, hi, found = 0, len(levels) - 1, None
+    while lo <= hi:                                   # binary search (bara -> chhota ledger font)
+        mid = (lo + hi) // 2
+        if fits_tightest(mid):
+            found, hi = mid, mid - 1
+        else:
+            lo = mid + 1
+
     fits = found is not None
     idx = found if fits else len(levels) - 1
-    bfs = floor_of(levels[idx][0])
-    if fits:                                          # ab neeche ke sections jitne bare ho sakein
-        v = min(levels[idx][0], BOTTOM_MAX)
-        while v > bfs + 1e-9:
-            if fits_at(idx, round(v, 2)):
-                bfs = round(v, 2)
+    bfs, tier = BOTTOM_MIN, LAST_TIER
+    if fits:
+        top_h = top_part(idx)[2]
+        top_fs = min(levels[idx][0], BOTTOM_MAX)
+        sizes, v = [], top_fs
+        while v >= BOTTOM_MIN - 1e-9:
+            sizes.append(round(v, 2)); v -= 0.2
+        for size in sizes:                            # bara font pehle; usi font par roomy tier pehle
+            hit = next((t for t in range(BOTTOM_TIERS) if top_h + _height(bottom(idx, size, t)) <= limit), None)
+            if hit is not None:
+                bfs, tier = size, hit
                 break
-            v -= 0.2
-    header, led = ledger_part(idx)
-    story = header + led + bottom_part(idx, bfs)
+    header, led, _ = top_part(idx)
+    story = list(header) + list(led) + bottom(idx, bfs, tier)
     chosen = levels[idx]
     if not fits:
-        # aakhri hal: poora page proportionally shrink - data kabhi doosre page par nahi jata
+        # aakhri emergency: itna data ke minimum par bhi single page mein nahi aaya
         story = [KeepInFrame(CONTENT_W, FRAME_H - FIT_SAFETY, story, mode='shrink')]
 
     buf = io.BytesIO()
@@ -600,4 +725,4 @@ def render_monthly_pdf(ctx, background_cb):
     doc.addPageTemplates([PageTemplate(id='a4', frames=[frame], onPage=background_cb, pagesize=A4)])
     doc.build(story)
     return buf.getvalue(), {'font_size': chosen[0], 'padding': chosen[1], 'compact_header': chosen[2],
-                            'bottom_font': bfs, 'fully_fit': fits, 'pages': doc.page}
+                            'bottom_font': bfs, 'bottom_tier': tier, 'fully_fit': fits, 'pages': doc.page}
