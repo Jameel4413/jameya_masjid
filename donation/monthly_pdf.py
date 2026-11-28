@@ -8,7 +8,7 @@ ko deta hai.
 Mukhya khubiyan
 ---------------
 * Page hamesha A4 (595 x 842 pt) - ab content ke hisab se page lamba nahi hota.
-* Mahana report hamesha single page; saalana report agar parhne layak font par ek page mein na aaye to multi-page.
+* Mahana report hamesha single page. Saalana report hamesha mahine-ba-mahine (summary + har mahine ka banner/subtotal) aur multi-page.
 * Income aur Expense ab ek hi "merged ledger" mein hain:
       income  ->  us ke baad ke expenses  ->  (agli income)  -> ...
   har row par running "Balance" (bacha hua amount) update hota hai; har income-group ki
@@ -39,8 +39,6 @@ MARGIN_BOTTOM = 42                   # footer line / page number background ke l
 FRAME_H = PAGE_H - MARGIN_TOP - MARGIN_BOTTOM
 BOTTOM_MIN = 4.4                     # imam/lease sections ka sab se chhota font
 BOTTOM_MAX = 7.5                     # aur sab se bara
-ANNUAL_MIN_FS_URDU = 6.0             # saalana report: is se chhota font ho to single page ki bajaye multi-page
-ANNUAL_MIN_FS_EN = 6.8
 ANNUAL_FS_URDU = 6.5                 # multi-page saalana report ka font (aaram se parhne wala)
 ANNUAL_FS_EN = 7.4
 BOTTOM_TIERS = 3                     # imam/lease ke roop: 0 roomy, 1 compact, 2 sab se tight
@@ -265,6 +263,24 @@ def _build_header(ctx, compact=False):
 # ==========================================================================
 #  Merged ledger:  income -> its expenses -> (next income) ...
 # ==========================================================================
+URDU_MONTHS = {1: 'جنوری', 2: 'فروری', 3: 'مارچ', 4: 'اپریل', 5: 'مئی', 6: 'جون',
+               7: 'جولائی', 8: 'اگست', 9: 'ستمبر', 10: 'اکتوبر', 11: 'نومبر', 12: 'دسمبر'}
+EN_MONTHS = {1: 'January', 2: 'February', 3: 'March', 4: 'April', 5: 'May', 6: 'June',
+             7: 'July', 8: 'August', 9: 'September', 10: 'October', 11: 'November', 12: 'December'}
+
+
+def month_label(ctx, y, m):
+    return "%s %d" % ((URDU_MONTHS if ctx['is_urdu'] else EN_MONTHS)[m], y)
+
+
+def split_by_month(income_items, expense_items):
+    """Saalana report: [(year, month, income_items, expense_items), ...] - sirf wo mahine jin mein entries hain."""
+    ym = lambda it: (it['date'].year, it['date'].month)
+    keys = sorted({ym(i) for i in income_items} | {ym(e) for e in expense_items})
+    return [(y, m, [i for i in income_items if ym(i) == (y, m)], [e for e in expense_items if ym(e) == (y, m)])
+            for y, m in keys]
+
+
 def group_ledger(income_items, expense_items):
     """Har income ke saath wo expenses jo us ke baad (agli income se pehle) hue."""
     incs = sorted(income_items, key=lambda x: x['date'])
@@ -343,30 +359,63 @@ def _build_ledger(ctx, fs, pad):
         ('LEFTPADDING', (0, 0), (-1, -1), 3), ('RIGHTPADDING', (0, 0), (-1, -1), 3),
     ]
 
+    annual = bool(ctx.get('is_annual'))
+    periods = (split_by_month(ctx['income_items'], ctx['expense_items']) if annual
+               else [(None, None, ctx['income_items'], ctx['expense_items'])])
+    ban = _ps('lg_ban', font_bold, fs + 1.0, "#ffffff", 1, round((fs + 1.0) * 1.25, 2))
+    sub_l = _ps('lg_sl', font_bold, fs + 0.3, "#78350f", 0, round((fs + 0.3) * 1.25, 2))
+    sub_i = _ps('lg_si', font_bold, fs + 0.3, "#15803d", 2, round((fs + 0.3) * 1.25, 2))
+    sub_e = _ps('lg_se', font_bold, fs + 0.3, "#b91c1c", 2, round((fs + 0.3) * 1.25, 2))
+    sub_b = _ps('lg_sb', font_bold, fs + 0.3, "#0c4a6e", 2, round((fs + 0.3) * 1.25, 2))
+
     balance = 0
-    groups = group_ledger(ctx['income_items'], ctx['expense_items'])
-    n_groups = 0
-    for g in groups:
-        first_row_of_group = len(rows)
-        n_groups += 1
-        if g['income'] is not None:
-            it = g['income']
-            balance += it['amount']
-            rows.append([P(fmt_date(it['date']), txt_inc), S(it['source'], txt_inc), S(it['notes'], txt_inc),
-                         P(money(it['amount']), a_inc), "", P(money(balance), a_bal_neg if balance < 0 else a_bal)])
-            style.append(('BACKGROUND', (0, len(rows) - 1), (-1, len(rows) - 1), _c("#d1fae5")))
-        for k, ex in enumerate(g['expenses']):
-            balance -= ex['amount']
-            rows.append([P(fmt_date(ex['date']), txt), S(ex['category'], txt), S(ex['description'], txt),
-                         "", P(money(ex['amount']), a_exp), P(money(balance), a_bal_neg if balance < 0 else a_bal)])
-            style.append(('BACKGROUND', (0, len(rows) - 1), (-1, len(rows) - 1),
-                          _c("#ffffff") if k % 2 == 0 else _c("#fef2f2")))
-        last = len(rows) - 1
-        # is group ka "baqi" (income + us ke expenses ke baad) - balance cell highlight
-        style.append(('BACKGROUND', (5, last), (5, last), _c("#fef9c3")))
-        style.append(('LINEBELOW', (0, last), (-1, last), 1.0, _c(EMERALD)))
-        if first_row_of_group > 2:
-            style.append(('LINEABOVE', (0, first_row_of_group), (-1, first_row_of_group), 1.0, _c(EMERALD)))
+    groups = []
+    for (py, pm, inc_l, exp_l) in periods:
+        if annual:
+            # ---- mahine ka banner (opening balance ke saath)
+            b_i = len(rows)
+            lbl = month_label(ctx, py, pm)
+            rows.append([Paragraph("<b>%s</b>    <font color='#fef08a'>%s <b>RS %s</b></font>" % (
+                esc(shape(lbl, is_urdu)), esc(shape(L("ابتدائی بقایا:", "Opening:"), is_urdu)), money(balance)), ban),
+                "", "", "", "", ""])
+            style += [('SPAN', (0, b_i), (-1, b_i)), ('BACKGROUND', (0, b_i), (-1, b_i), _c("#0f766e")),
+                      ('LINEABOVE', (0, b_i), (-1, b_i), 1.4, _c(GOLD)), ('LINEBELOW', (0, b_i), (-1, b_i), 0.8, _c(GOLD)),
+                      ('NOSPLIT', (0, b_i), (-1, b_i + 1))]       # banner akela page ke neeche na reh jaye
+            data_start = len(rows)
+        else:
+            data_start = 2
+        m_inc = sum(i['amount'] for i in inc_l)
+        m_exp = sum(e['amount'] for e in exp_l)
+        m_groups = group_ledger(inc_l, exp_l)
+        groups += m_groups
+        for g in m_groups:
+            first_row_of_group = len(rows)
+            if g['income'] is not None:
+                it = g['income']
+                balance += it['amount']
+                rows.append([P(fmt_date(it['date']), txt_inc), S(it['source'], txt_inc), S(it['notes'], txt_inc),
+                             P(money(it['amount']), a_inc), "", P(money(balance), a_bal_neg if balance < 0 else a_bal)])
+                style.append(('BACKGROUND', (0, len(rows) - 1), (-1, len(rows) - 1), _c("#d1fae5")))
+            for k, ex in enumerate(g['expenses']):
+                balance -= ex['amount']
+                rows.append([P(fmt_date(ex['date']), txt), S(ex['category'], txt), S(ex['description'], txt),
+                             "", P(money(ex['amount']), a_exp), P(money(balance), a_bal_neg if balance < 0 else a_bal)])
+                style.append(('BACKGROUND', (0, len(rows) - 1), (-1, len(rows) - 1),
+                              _c("#ffffff") if k % 2 == 0 else _c("#fef2f2")))
+            last = len(rows) - 1
+            # is group ka "baqi" (income + us ke expenses ke baad) - balance cell highlight
+            style.append(('BACKGROUND', (5, last), (5, last), _c("#fef9c3")))
+            style.append(('LINEBELOW', (0, last), (-1, last), 1.0, _c(EMERALD)))
+            if first_row_of_group > data_start:
+                style.append(('LINEABOVE', (0, first_row_of_group), (-1, first_row_of_group), 1.0, _c(EMERALD)))
+        if annual:
+            # ---- mahine ka subtotal: is mahine ki aamdani / ikhrajat / mahine ke aakhir ka balance
+            t_i = len(rows)
+            rows.append([Paragraph("<b>%s</b>" % esc(shape(L("مجموعہ ", "Total ") + lbl, is_urdu)), sub_l), "", "",
+                         P(money(m_inc), sub_i), P(money(m_exp), sub_e), P(money(balance), sub_b)])
+            style += [('SPAN', (0, t_i), (2, t_i)), ('BACKGROUND', (0, t_i), (-1, t_i), _c("#fde68a")),
+                      ('LINEABOVE', (0, t_i), (-1, t_i), 1.0, _c(GOLD)), ('LINEBELOW', (0, t_i), (-1, t_i), 1.6, _c(GOLD)),
+                      ('NOSPLIT', (0, t_i - 1), (-1, t_i))]       # subtotal akela agle page par na jaye
 
     if not groups:
         rows.append([S(L("اس عرصے میں کوئی آمدنی یا اخراجات درج نہیں۔", "No income or expenses recorded for this period."), txt),
@@ -387,7 +436,7 @@ def _build_ledger(ctx, fs, pad):
 # ==========================================================================
 #  Imam salary + land lease (bottom block)
 # ==========================================================================
-def _build_imam(ctx, fs, pad, width, tier=0):
+def _build_imam(ctx, fs, pad, width, tier=0, split=False):
     is_urdu, shape, f = ctx['is_urdu'], ctx['shape'], ctx['fonts']
     fb = f['bold']
     lead = round(fs * 1.25, 2)
@@ -426,7 +475,8 @@ def _build_imam(ctx, fs, pad, width, tier=0):
     for r in recs:
         i = len(rows)
         st_col = "#a7f3d0" if r['is_paid'] else "#fecaca"
-        name_txt = ("%s  -  %s" % (title_txt, r['name'])) if merge_title else r['name']
+        rec_name = ("%s  -  %s" % (r['name'], r['month_label'])) if r.get('month_label') else r['name']
+        name_txt = ("%s  -  %s" % (title_txt, rec_name)) if merge_title else rec_name
         rows.append([Paragraph("<b>%s</b>" % esc(shape(name_txt, is_urdu)), name_st), "",
                      Paragraph("<b>%s</b>" % esc(shape(L("مکمل ادا", "PAID") if r['is_paid'] else L("بقایا", "PENDING"), is_urdu)),
                                _ps('im_s', fb, fs, st_col, 2, lead))])
@@ -472,8 +522,8 @@ def _build_imam(ctx, fs, pad, width, tier=0):
             Paragraph("<b>%s: RS %s</b>" % (esc(shape(L("سالانہ بقایا", "Year Remaining"), is_urdu)), money(r['yearly_remaining'])), bar(rem_y, 2)),
         ])
         style += [('BACKGROUND', (0, j), (-1, j), _c(EMERALD)), ('BACKGROUND', (0, j + 1), (-1, j + 1), _c(INK)),
-                  ('SPAN', (0, j + 1), (1, j + 1))]
-    tbl = Table(rows, colWidths=widths)
+                  ('SPAN', (0, j + 1), (1, j + 1)), ('NOSPLIT', (0, i), (-1, j + 1))]
+    tbl = Table(rows, colWidths=widths, repeatRows=1 if (split and not merge_title and recs) else 0)
     tbl.setStyle(TableStyle(style))
     return tbl
 
@@ -687,6 +737,67 @@ def _build_bottom(ctx, fs, pad, tier=0, extra=0.0):
     return [imam, Spacer(1, 3), strip]
 
 
+def _build_month_summary(ctx, fs, pad):
+    """Saalana report ke shuru mein: mahine-ba-mahine khulasa (aamdani, ikhrajat, mahine ke aakhir ka bacha hua balance)."""
+    is_urdu, shape, fb = ctx['is_urdu'], ctx['shape'], ctx['fonts']['bold']
+    L = lambda ur, en: ur if is_urdu else en
+    S = lambda t, st: Paragraph(esc(shape(t, is_urdu)), st)
+    lead = round(fs * 1.25, 2)
+    amt_w = 95
+    widths = [CONTENT_W - 3 * amt_w, amt_w, amt_w, amt_w]
+    title = _ps('ms_t', fb, fs + 1.5, GOLD_LIGHT, 1, round((fs + 1.5) * 1.25, 2))
+    hdr = _ps('ms_h', fb, fs + 0.5, "#ffffff", 0, round((fs + 0.5) * 1.25, 2))
+    hdr_r = _ps('ms_hr', fb, fs + 0.5, "#ffffff", 2, round((fs + 0.5) * 1.25, 2))
+    txt = _ps('ms_x', fb, fs, INK, 0, lead)
+    a_i = _ps('ms_i', fb, fs, "#15803d", 2, lead)
+    a_e = _ps('ms_e', fb, fs, "#b91c1c", 2, lead)
+    a_b = _ps('ms_b', fb, fs, "#0c4a6e", 2, lead)
+    a_bn = _ps('ms_bn', fb, fs, "#b91c1c", 2, lead)
+    tot = lambda col, al: _ps('ms_tt', fb, fs + 0.5, col, al, round((fs + 0.5) * 1.25, 2))
+    rows = [[Paragraph("<b>%s</b>" % esc(shape(L("ماہ وار خلاصہ", "MONTH-WISE SUMMARY"), is_urdu)), title), "", "", ""],
+            [S(L("مہینہ", "Month"), hdr), S(L("آمدنی", "Income"), hdr_r), S(L("اخراجات", "Expense"), hdr_r),
+             S(L("مہینے کے آخر کا بقایا", "Closing Balance"), hdr_r)]]
+    style = [
+        ('FONTSIZE', (0, 0), (-1, -1), 1), ('LEADING', (0, 0), (-1, -1), 1),
+        ('SPAN', (0, 0), (-1, 0)), ('BACKGROUND', (0, 0), (-1, 0), _c(EMERALD)),
+        ('BACKGROUND', (0, 1), (-1, 1), _c(EMERALD_MID)), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('GRID', (0, 1), (-1, -1), 0.4, _c("#94a3b8")), ('BOX', (0, 0), (-1, -1), 1.2, _c(EMERALD)),
+        ('TOPPADDING', (0, 0), (-1, -1), pad), ('BOTTOMPADDING', (0, 0), (-1, -1), pad),
+        ('LEFTPADDING', (0, 0), (-1, -1), 3), ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+        ('NOSPLIT', (0, 0), (-1, -1)),
+    ]
+    bal = 0
+    for k, (y, m, inc_l, exp_l) in enumerate(split_by_month(ctx['income_items'], ctx['expense_items'])):
+        mi, me = sum(i['amount'] for i in inc_l), sum(e['amount'] for e in exp_l)
+        bal += mi - me
+        rows.append([S(month_label(ctx, y, m), txt), Paragraph(money(mi), a_i), Paragraph(money(me), a_e),
+                     Paragraph(money(bal), a_bn if bal < 0 else a_b)])
+        style.append(('BACKGROUND', (0, len(rows) - 1), (-1, len(rows) - 1), _c("#f0fdf4") if k % 2 == 0 else _c("#ffffff")))
+    if len(rows) == 2:
+        rows.append([S(L("اس عرصے میں کوئی آمدنی یا اخراجات درج نہیں۔", "No income or expenses recorded for this period."), txt), "", "", ""])
+        style.append(('SPAN', (0, 2), (-1, 2)))
+    else:
+        rows.append([S(L("کل سال", "FULL YEAR"), tot("#ffffff", 0)),
+                     Paragraph(money(ctx['total_income']), tot(GOLD_LIGHT, 2)),
+                     Paragraph(money(ctx['total_expense']), tot("#fee2e2", 2)),
+                     Paragraph(money(ctx['net_balance']), tot("#e0f2fe", 2))])
+        style += [('BACKGROUND', (0, -1), (-1, -1), _c(EMERALD)), ('LINEABOVE', (0, -1), (-1, -1), 1.2, _c(GOLD))]
+    tbl = Table(rows, colWidths=widths)
+    tbl.setStyle(TableStyle(style))
+    return tbl
+
+
+def _build_bottom_annual(ctx, fs, pad):
+    """Saalana report: imam ke 12 mahine ke records + lease. Side-by-side nahi (page se bara ho jata) - imam table
+    poori chorai mein (page badal sakti hai, har mahine ka record ek tukde mein), phir lease card."""
+    out = [_build_imam(ctx, fs, pad, CONTENT_W, 0, split=True), Spacer(1, 6)]
+    if ctx['leases']:
+        out.append(KeepTogether([_build_lease_compact(ctx, fs, CONTENT_W, 1, 0.8)]))
+    else:
+        out.append(_build_bottom(ctx, fs, pad, 0)[2])        # "koi lease nahi" ki patti
+    return out
+
+
 def _height(flowables):
     total = 0
     for fl in flowables:
@@ -713,8 +824,9 @@ def _render_multipage(ctx, background_cb, levels):
     fs, pad, compact = levels[idx]
     bfs = max(BOTTOM_MIN, min(BOTTOM_MAX, round(fs * 0.9, 2)))
     story = list(_build_header(ctx, False))
-    story += [_build_ledger(ctx, fs, pad), Spacer(1, 6),
-              KeepTogether(_build_bottom(ctx, bfs, max(0.5, min(pad, 1.6)), 0))]
+    story += [_build_month_summary(ctx, fs, max(0.8, min(pad, 1.6))), Spacer(1, 6),
+              _build_ledger(ctx, fs, pad), Spacer(1, 6)]
+    story += _build_bottom_annual(ctx, bfs, max(0.5, min(pad, 1.6)))
     buf = io.BytesIO()
     doc = BaseDocTemplate(buf, pagesize=A4, pageCompression=1,
                           leftMargin=(PAGE_W - CONTENT_W) / 2, rightMargin=(PAGE_W - CONTENT_W) / 2,
@@ -741,6 +853,8 @@ def render_monthly_pdf(ctx, background_cb):
     """
     import io
     levels = LEVELS_URDU if ctx['is_urdu'] else LEVELS_EN
+    if ctx.get('is_annual'):                          # saalana: mahine-ba-mahine, multi-page (single page ki shart nahi)
+        return _render_multipage(ctx, background_cb, levels)
     limit = FRAME_H - FIT_SAFETY
     LAST_TIER = BOTTOM_TIERS - 1
     cache = {}
@@ -775,13 +889,6 @@ def render_monthly_pdf(ctx, background_cb):
             if fits_tightest(j):
                 found = j
     fits = found is not None
-
-    # --- Saalana (annual) report: multiple pages ki ijazat. Agar single page par font parhne layak
-    #     (ANNUAL_MIN_FS) rahe to single page, warna text chhota karne ke bajaye agle A4 page par chale jao.
-    if ctx.get('is_annual'):
-        min_fs = ANNUAL_MIN_FS_URDU if ctx['is_urdu'] else ANNUAL_MIN_FS_EN
-        if not fits or levels[found][0] < min_fs:
-            return _render_multipage(ctx, background_cb, levels)
 
     idx = found if fits else len(levels) - 1
     bfs, tier = BOTTOM_MIN, LAST_TIER
