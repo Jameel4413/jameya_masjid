@@ -8,6 +8,7 @@ ko deta hai.
 Mukhya khubiyan
 ---------------
 * Page hamesha A4 (595 x 842 pt) - ab content ke hisab se page lamba nahi hota.
+* Mahana report hamesha single page; saalana report agar parhne layak font par ek page mein na aaye to multi-page.
 * Income aur Expense ab ek hi "merged ledger" mein hain:
       income  ->  us ke baad ke expenses  ->  (agli income)  -> ...
   har row par running "Balance" (bacha hua amount) update hota hai; har income-group ki
@@ -26,7 +27,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import (
-    BaseDocTemplate, Flowable, Frame, Image as RLImage, KeepInFrame, PageTemplate, Spacer, Table, TableStyle,
+    BaseDocTemplate, Flowable, Frame, Image as RLImage, KeepInFrame, KeepTogether, PageTemplate, Spacer, Table, TableStyle,
 )
 
 from .urdu_pdf import Paragraph
@@ -38,6 +39,10 @@ MARGIN_BOTTOM = 42                   # footer line / page number background ke l
 FRAME_H = PAGE_H - MARGIN_TOP - MARGIN_BOTTOM
 BOTTOM_MIN = 4.4                     # imam/lease sections ka sab se chhota font
 BOTTOM_MAX = 7.5                     # aur sab se bara
+ANNUAL_MIN_FS_URDU = 6.0             # saalana report: is se chhota font ho to single page ki bajaye multi-page
+ANNUAL_MIN_FS_EN = 6.8
+ANNUAL_FS_URDU = 6.5                 # multi-page saalana report ka font (aaram se parhne wala)
+ANNUAL_FS_EN = 7.4
 BOTTOM_TIERS = 3                     # imam/lease ke roop: 0 roomy, 1 compact, 2 sab se tight
 FIT_SAFETY = 3                       # pt - rounding ki wajah se page ke kinare par na chipke
 
@@ -652,6 +657,36 @@ def _height(flowables):
 # ==========================================================================
 #  Public entry
 # ==========================================================================
+def _render_multipage(ctx, background_cb, levels):
+    """Saalana report: ek font par ledger poore A4 pages mein phailta hai.
+
+    * Header sirf pehle page par; ledger ke 2 header rows (title + column names) har page par dohraye jate hain
+      (Table repeatRows=2).
+    * Imam + lease ka block ek hi tukde mein rehta hai (KeepTogether) - woh page ke darmiyan se nahi katta;
+      jagah na ho to poora agle page par.
+    * Background (frame, footer) har page par background_cb se lagta hai.
+    """
+    import io
+    target = ANNUAL_FS_URDU if ctx['is_urdu'] else ANNUAL_FS_EN
+    idx = min(range(len(levels)), key=lambda i: abs(levels[i][0] - target))
+    fs, pad, compact = levels[idx]
+    bfs = max(BOTTOM_MIN, min(BOTTOM_MAX, round(fs * 0.9, 2)))
+    story = list(_build_header(ctx, False))
+    story += [_build_ledger(ctx, fs, pad), Spacer(1, 6),
+              KeepTogether(_build_bottom(ctx, bfs, max(0.5, min(pad, 1.6)), 0))]
+    buf = io.BytesIO()
+    doc = BaseDocTemplate(buf, pagesize=A4, pageCompression=1,
+                          leftMargin=(PAGE_W - CONTENT_W) / 2, rightMargin=(PAGE_W - CONTENT_W) / 2,
+                          topMargin=MARGIN_TOP, bottomMargin=MARGIN_BOTTOM,
+                          title="Masjid Financial Statement", author="Jameya Masjid")
+    frame = Frame((PAGE_W - CONTENT_W) / 2, MARGIN_BOTTOM, CONTENT_W, FRAME_H, id='main',
+                  leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
+    doc.addPageTemplates([PageTemplate(id='a4', frames=[frame], onPage=background_cb, pagesize=A4)])
+    doc.build(story)
+    return buf.getvalue(), {'font_size': fs, 'padding': pad, 'compact_header': False, 'bottom_font': bfs,
+                            'bottom_tier': 0, 'fully_fit': True, 'pages': doc.page, 'multipage': True}
+
+
 def render_monthly_pdf(ctx, background_cb):
     """Returns (pdf_bytes, info). info = {'font_size', 'single_page', 'pages'} (debug / tests).
 
@@ -695,6 +730,14 @@ def render_monthly_pdf(ctx, background_cb):
             lo = mid + 1
 
     fits = found is not None
+
+    # --- Saalana (annual) report: multiple pages ki ijazat. Agar single page par font parhne layak
+    #     (ANNUAL_MIN_FS) rahe to single page, warna text chhota karne ke bajaye agle A4 page par chale jao.
+    if ctx.get('is_annual'):
+        min_fs = ANNUAL_MIN_FS_URDU if ctx['is_urdu'] else ANNUAL_MIN_FS_EN
+        if not fits or levels[found][0] < min_fs:
+            return _render_multipage(ctx, background_cb, levels)
+
     idx = found if fits else len(levels) - 1
     bfs, tier = BOTTOM_MIN, LAST_TIER
     if fits:
