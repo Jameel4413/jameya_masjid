@@ -41,6 +41,8 @@ BOTTOM_MIN = 4.4                     # imam/lease sections ka sab se chhota font
 BOTTOM_MAX = 7.5                     # aur sab se bara
 ANNUAL_FS_URDU = 6.5                 # multi-page saalana report ka font (aaram se parhne wala)
 ANNUAL_FS_EN = 7.4
+LEDGER_PREF_MIN = 5.0                # roomy bottom ke liye ledger ka font is se neeche nahi ghataya jata
+BOTTOM_PREF_MIN = 4.8                # roomy format ke liye bottom font is se neeche nahi ghataya jata
 BOTTOM_TIERS = 3                     # imam/lease ke roop: 0 roomy, 1 compact, 2 sab se tight
 FIT_SAFETY = 3                       # pt - rounding ki wajah se page ke kinare par na chipke
 
@@ -436,7 +438,7 @@ def _build_ledger(ctx, fs, pad):
 # ==========================================================================
 #  Imam salary + land lease (bottom block)
 # ==========================================================================
-def _build_imam(ctx, fs, pad, width, tier=0, split=False):
+def _build_imam(ctx, fs, pad, width, tier=0, split=False, inst_extra=0.0):
     is_urdu, shape, f = ctx['is_urdu'], ctx['shape'], ctx['fonts']
     fb = f['bold']
     lead = round(fs * 1.25, 2)
@@ -453,6 +455,7 @@ def _build_imam(ctx, fs, pad, width, tier=0, split=False):
     widths = [w1, width - w1 - w3, w3]
 
     recs = ctx['imams']
+    inst_rows = []                                       # qiston wali rows (extra jagah inhi ko di jati hai)
     title_txt = L("امام کی تنخواہ کا ریکارڈ", "IMAM SALARY RECORD")
     merge_title = tier >= 2 and len(recs) == 1          # sab se tight: title aur imam ka naam ek hi row mein
     style = [
@@ -494,11 +497,13 @@ def _build_imam(ctx, fs, pad, width, tier=0, split=False):
                     ins['date'].strftime('%d-%b-%Y'), money(ins['amount']),
                     (" - " + esc(shape(note, is_urdu))) if note else ""))
             j = len(rows)
+            inst_rows.append(j)
             rows.append([Paragraph("   |   ".join(parts), cell), "", ""])
             style += [('SPAN', (0, j), (-1, j)), ('BACKGROUND', (0, j), (-1, j), _c("#ffffff"))]
         elif r['installments']:
             for k, ins in enumerate(r['installments']):
                 j = len(rows)
+                inst_rows.append(j)
                 rows.append([Paragraph(ins['date'].strftime('%d-%b-%Y'), cell),
                              S(ins['note'] or L("قسط کی ادائیگی", "Installment"), cell),
                              Paragraph(money(ins['amount']), amt)])
@@ -523,8 +528,12 @@ def _build_imam(ctx, fs, pad, width, tier=0, split=False):
         ])
         style += [('BACKGROUND', (0, j), (-1, j), _c(EMERALD)), ('BACKGROUND', (0, j + 1), (-1, j + 1), _c(INK)),
                   ('SPAN', (0, j + 1), (1, j + 1)), ('NOSPLIT', (0, i), (-1, j + 1))]
+    if inst_extra > 0:
+        for j in inst_rows:
+            style += [('TOPPADDING', (0, j), (-1, j), pad + inst_extra / 2.0), ('BOTTOMPADDING', (0, j), (-1, j), pad + inst_extra / 2.0)]
     tbl = Table(rows, colWidths=widths, repeatRows=1 if (split and not merge_title and recs) else 0)
     tbl.setStyle(TableStyle(style))
+    tbl._inst_rows = inst_rows
     return tbl
 
 
@@ -673,6 +682,7 @@ def _build_lease_compact(ctx, fs, width, tier, pad=0.5):
 LEASE_CARD_W = {0: 160, 1: 205, 2: 205}
 
 
+MAX_INST_STRETCH = 10.0        # pt - qiston ki har row ko extra jagah (padding) ki had
 MAX_STRETCH_PER_ROW = 4.0   # pt - fit hone ke baad bachi jagah bharne ke liye har row mein itna hi izafa
 
 
@@ -698,23 +708,33 @@ def _build_bottom(ctx, fs, pad, tier=0, extra=0.0):
     if ctx['leases']:
         gap, card_w = 10, LEASE_CARD_W.get(tier, 205)
         imam_w = CONTENT_W - gap - card_w
-        mk_imam = lambda pd: _build_imam(ctx, fs, pd, imam_w, tier)
+        mk_imam = lambda pd, ie=0.0: _build_imam(ctx, fs, pd, imam_w, tier, inst_extra=ie)
         base_c = 0.6 if tier == 0 else 0.5
         mk_card = (lambda pd: _build_lease_card(ctx, fs, card_w, pd)) if tier == 0 else \
                   (lambda pd: _build_lease_compact(ctx, fs, card_w, tier, pd))
         imam, card = mk_imam(pad), mk_card(base_c)
-        # Dono blocks hamesha ek hi height ke: lambe wale + (bachi hui jagah). Chhota wala row padding barha kar phailta hai.
+        # Dono blocks hamesha ek hi height ke: lambe wale + (bachi hui jagah).
+        # Imam ko jo extra jagah milti hai wo PEHLE qiston (installments) wali rows ko jati hai - title/naam/summary
+        # bars ko nahi; phir bhi kami rahe to baqi rows ko barabar.
         h_i, h_c = _h(imam, imam_w), _h(card, card_w)
         target = max(h_i, h_c) + max(0.0, extra)
         n_i, n_c = _nrows(imam), _nrows(card)
-        x_i, x_c = cap(target - h_i, n_i), cap(target - h_c, n_c)
+        n_inst = len(getattr(imam, '_inst_rows', []))
+        ie, x_i2 = 0.0, 0.0
+        if target - h_i > 0.3 and n_inst:
+            ie = min((target - h_i) / n_inst, MAX_INST_STRETCH)
+            imam = mk_imam(pad, ie)
+            h_i = _h(imam, imam_w)
+        x_i = cap(target - h_i, n_i)
         if x_i > 0.3:
-            imam = mk_imam(pad + x_i / n_i / 2.0)
+            x_i2 = x_i / n_i / 2.0
+            imam = mk_imam(pad + x_i2, ie)
+        x_c = cap(target - h_c, n_c)
         if x_c > 0.3:
             card = mk_card(base_c + x_c / n_c / 2.0)
         h_i, h_c = _h(imam, imam_w), _h(card, card_w)      # cap ki wajah se jo ab bhi chhota ho use poora bharo
         if h_i < h_c - 0.5:
-            imam = mk_imam(pad + x_i / n_i / 2.0 + (h_c - h_i) / n_i / 2.0)
+            imam = mk_imam(pad + x_i2 + (h_c - h_i) / n_i / 2.0, ie)
         elif h_c < h_i - 0.5:
             card = mk_card(base_c + x_c / n_c / 2.0 + (h_i - h_c) / n_c / 2.0)
         row = Table([[imam, "", card]], colWidths=[imam_w, gap, card_w])
@@ -873,21 +893,30 @@ def render_monthly_pdf(ctx, background_cb):
     def bottom(i, bfs, tier):
         return _build_bottom(ctx, bfs, bottom_pad(i, tier), tier)
 
-    def fits_tightest(i):
-        return top_part(i)[2] + _height(bottom(i, BOTTOM_MIN, LAST_TIER)) <= limit
+    def fits_cfg(i, tier, size):
+        return top_part(i)[2] + _height(bottom(i, size, tier)) <= limit
 
-    lo, hi, found = 0, len(levels) - 1, None
-    while lo <= hi:                                   # binary search (bara -> chhota ledger font)
-        mid = (lo + hi) // 2
-        if fits_tightest(mid):
-            found, hi = mid, mid - 1
-        else:
-            lo = mid + 1
+    def find_level(tier, size):
+        """Sab se bara ledger font (sab se chhota index) jis par bottom (tier, size) mein aa jaye."""
+        lo, hi, got = 0, len(levels) - 1, None
+        while lo <= hi:                               # binary search (bara -> chhota ledger font)
+            mid = (lo + hi) // 2
+            if fits_cfg(mid, tier, size):
+                got, hi = mid, mid - 1
+            else:
+                lo = mid + 1
+        if got is not None:                           # wrap ki wajah se height non-monotonic ho sakti hai: thora upar tak dobara dekho
+            for j in range(got - 1, max(got - 13, -1), -1):
+                if fits_cfg(j, tier, size):
+                    got = j
+        return got
 
-    if found is not None:                             # wrap ki wajah se height non-monotonic ho sakti hai: thora upar tak dobara dekho
-        for j in range(found - 1, max(found - 13, -1), -1):
-            if fits_tightest(j):
-                found = j
+    # Pehle koshish: ledger ka level aisa ke imam/lease kam az kam compact (tier 1) roop mein, BOTTOM_PREF_MIN font par
+    # aa saken (qistein alag alag rows mein) - bashart ke ledger ka font LEDGER_PREF_MIN se chhota na ho.
+    # Warna: sab se tight roop (tier 2) minimum font par.
+    found = find_level(min(1, LAST_TIER), BOTTOM_PREF_MIN)
+    if found is None or levels[found][0] < LEDGER_PREF_MIN:
+        found = find_level(LAST_TIER, BOTTOM_MIN)
     fits = found is not None
 
     idx = found if fits else len(levels) - 1
@@ -898,11 +927,31 @@ def render_monthly_pdf(ctx, background_cb):
         sizes, v = [], top_fs
         while v >= BOTTOM_MIN - 1e-9:
             sizes.append(round(v, 2)); v -= 0.2
-        for size in sizes:                            # bara font pehle; usi font par roomy tier pehle
-            hit = next((t for t in range(BOTTOM_TIERS) if top_h + _height(bottom(idx, size, t)) <= limit), None)
-            if hit is not None:
-                bfs, tier = size, hit
+        for floor_sz in (BOTTOM_PREF_MIN, BOTTOM_MIN):       # floors ki exact value hamesha list mein hon
+            if floor_sz <= top_fs + 1e-9 and floor_sz not in sizes:
+                sizes.append(floor_sz)
+        sizes.sort(reverse=True)
+        # Pehle roomy FORMAT (tier 0 -> 2): jis mein qistein alag alag rows mein parhi ja saken. Font ko
+        # BOTTOM_PREF_MIN tak ghatane ki ijazat hai. Koi tier us floor par bhi na aaye to purani tarteeb:
+        # bara font pehle, phir roomy tier.
+        pick = None
+        for t in range(BOTTOM_TIERS):
+            for size in sizes:
+                if size < BOTTOM_PREF_MIN - 1e-9:
+                    break
+                if top_h + _height(bottom(idx, size, t)) <= limit:
+                    pick = (size, t)
+                    break
+            if pick:
                 break
+        if pick is None:
+            for size in sizes:
+                hit = next((t for t in range(BOTTOM_TIERS) if top_h + _height(bottom(idx, size, t)) <= limit), None)
+                if hit is not None:
+                    pick = (size, hit)
+                    break
+        if pick:
+            bfs, tier = pick
     header, led, top_h = top_part(idx)
     extra = 0.0
     if fits:                                          # bachi hui jagah imam/lease blocks bhar dein (neeche khali na rahe)
