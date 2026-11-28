@@ -61,9 +61,9 @@ class WeeklyIncome(AutoUrduMixin, models.Model):
 class Expense(AutoUrduMixin, models.Model):
     URDU_FIELDS = ('description',)
     CATEGORY_CHOICES = [
-        ('UTILITIES', 'Electricity / Water Bills'),
+        ('UTILITIES', 'Electricity Bill'),
         ('REPAIR', 'Repairing & Maintenance'),
-        ('CLEANING', 'Cleaning & Supplies'),
+        ('CLEANING', 'Cleaning'),
         ('EVENT', 'Event / Program Expense'),
         ('OTHER', 'Other Expense'),
     ]

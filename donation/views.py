@@ -70,15 +70,15 @@ URDU_MONTH_NAMES = {
 }
 
 EXPENSE_CAT_URDU = {
-    'Electricity / Water Bills': 'بجلی / پانی کے بل',
-    'UTILITIES': 'بجلی / پانی کے بل',
-    'Utilities': 'بجلی / پانی کے بل',
+    'Electricity  Bill': 'بجلی کا بل',
+    'UTILITIES': 'بجلی کا بل',
+    'Utilities': 'بجلی کا بل',
     'Repairing & Maintenance': 'مرمت و دیکھ بھال',
     'REPAIR': 'مرمت و دیکھ بھال',
     'Repairing': 'مرمت و دیکھ بھال',
-    'Cleaning & Supplies': 'صفائی اور سامان',
-    'CLEANING': 'صفائی اور سامان',
-    'Cleaning': 'صفائی اور سامان',
+    'Cleaning': 'صفائی',
+    'CLEANING': 'صفائی',
+    'Cleaning': 'صفائی',
     'Event / Program Expense': 'پروگرام / تقریب',
     'EVENT': 'پروگرام / تقریب',
     'Event / Program': 'پروگرام / تقریب',
